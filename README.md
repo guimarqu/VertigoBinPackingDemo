@@ -79,9 +79,8 @@ F = Dict(p => patterns(master, BinFeasiblePatterns(p)) for p in profiles)
 ## Requirements
 
 - Julia 1.11 or later.
-- A checkout of Vertigo.jl next to this one, in `../Vertigo`, with
-  `identical` (Vertigo.jl#156; until it is merged, on
-  `feat/dml-identical-blocks`). `Project.toml` points at it by path.
+- A checkout of Vertigo.jl next to this one, in `../Vertigo`, on `main`.
+  `Project.toml` points at it by path.
 - `curl` and `bsdtar`, to fetch the instances. `bsdtar` comes with macOS. On
   Debian or Ubuntu, it is in `libarchive-tools`.
 
