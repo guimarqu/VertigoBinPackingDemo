@@ -30,7 +30,7 @@ K = identical(:bins, nb_bins)          # one element k̂, between 0 and nb_bins 
 
 decomp, sp_map = @dantzig_wolfe model begin
     x[k, _] => subproblem(k)
-    y[k] => subproblem(k)
+    y[k] => setup(k)
     knapsack[k] => subproblem(k)
     cover[_] => master()
 end
@@ -43,7 +43,9 @@ end
 - `subproblem(k)` receives that element, which carries the bounds on the number
   of bins. Every annotation of the subproblem gets the same element, so they
   agree on it.
-- A bin costs its variable `y[k̂]`, so the subproblem has no fixed cost.
+- `setup(k)` makes `y[k̂]` the setup variable of the subproblem (Vertigo.jl#157):
+  a column counts towards the number of bins only when its bin is open, and
+  the cost of `y[k̂]` is the cost of a bin, so the subproblem has no fixed cost.
 
 ## The pattern formulation
 

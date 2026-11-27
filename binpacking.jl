@@ -51,7 +51,7 @@ function compact_decomposition(inst::BinPackingInstance, nb_bins::Int)
 
     decomp, _ = @dantzig_wolfe model begin
         x[k, _] => subproblem(k)
-        y[k] => subproblem(k)
+        y[k] => setup(k)
         knapsack[k] => subproblem(k)
         cover[_] => master()
     end
