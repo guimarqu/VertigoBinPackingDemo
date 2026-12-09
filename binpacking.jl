@@ -3,7 +3,6 @@ using HiGHS
 using Vertigo
 import MathOptInterface as MOI
 
-include("identical.jl")
 include("patterns.jl")
 
 # ── Instance ──────────────────────────────────────────────────────────────────
@@ -48,18 +47,14 @@ function compact_decomposition(inst::BinPackingInstance, nb_bins::Int)
     @variable(model, y[k in K], Bin)
     @constraint(model, knapsack[k in K], sum(inst.weights[i] * x[k, i] for i in items) <= inst.capacity * y[k])
     @constraint(model, cover[i in items], sum(x[k, i] for k in K) >= 1)
-    # With one element in K, sum(y[k] for k in K) is the variable y[k] itself:
-    # the DML would copy a single-variable objective, which column generation
-    # cannot modify (Vertigo.jl#137). The 1.0 keeps an AffExpr.
-    @objective(model, Min, sum(1.0 * y[k] for k in K))
+    @objective(model, Min, sum(y[k] for k in K))
 
-    decomp, sp_map = @dantzig_wolfe model begin
+    decomp, _ = @dantzig_wolfe model begin
         x[k, _] => subproblem(k)
-        y[k] => subproblem(k)
+        y[k] => setup(k)
         knapsack[k] => subproblem(k)
         cover[_] => master()
     end
-    apply_multiplicities!(decomp, sp_map)
     return decomp
 end
 

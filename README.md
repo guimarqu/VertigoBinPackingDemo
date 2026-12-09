@@ -5,9 +5,9 @@ Root column generation for bin packing with
 instances of [BPPLIB](https://github.com/mdelorme2/BPPLIB). The same
 decomposition is built three ways, and the script fails if they disagree:
 
-- **Compact** (`identical.jl`): the compact model of one bin, indexed by a set
-  of identical blocks, decomposed by `@dantzig_wolfe`. This is the modelling
-  proposed in Vertigo.jl#137; it lives here until Vertigo has it.
+- **Compact** (`compact_decomposition` in `binpacking.jl`): the compact model
+  of one bin, indexed by Vertigo's `identical` index set, decomposed by
+  `@dantzig_wolfe` (Vertigo.jl#137, #156).
 - **Patterns** (`patterns.jl`): the master is written in plain JuMP over
   families of patterns, as proposed in Vertigo.jl#124, now on hold in favour of
   the compact one.
@@ -26,15 +26,14 @@ K = identical(:bins, nb_bins)          # one element k̂, between 0 and nb_bins 
 @variable(model, y[k in K], Bin)
 @constraint(model, knapsack[k in K], sum(w[i] * x[k, i] for i in items) <= C * y[k])
 @constraint(model, cover[i in items], sum(x[k, i] for k in K) >= 1)
-@objective(model, Min, sum(1.0 * y[k] for k in K))
+@objective(model, Min, sum(y[k] for k in K))
 
 decomp, sp_map = @dantzig_wolfe model begin
     x[k, _] => subproblem(k)
-    y[k] => subproblem(k)
+    y[k] => setup(k)
     knapsack[k] => subproblem(k)
     cover[_] => master()
 end
-apply_multiplicities!(decomp, sp_map)
 ```
 
 - `K` has one element, which stands for every bin. The model describes one
@@ -44,9 +43,9 @@ apply_multiplicities!(decomp, sp_map)
 - `subproblem(k)` receives that element, which carries the bounds on the number
   of bins. Every annotation of the subproblem gets the same element, so they
   agree on it.
-- `apply_multiplicities!` writes those bounds into the decomposition and the
-  master, because the DML gives every subproblem `(1, 1)` for now.
-- A bin costs its variable `y[k̂]`, so the subproblem has no fixed cost.
+- `setup(k)` makes `y[k̂]` the setup variable of the subproblem (Vertigo.jl#157):
+  a column counts towards the number of bins only when its bin is open, and
+  the cost of `y[k̂]` is the cost of a bin, so the subproblem has no fixed cost.
 
 ## The pattern formulation
 
@@ -153,8 +152,6 @@ with the three formulations, and `master_infeasible` for the last one.
 | Only the root is solved | Branch-and-price would close nodes as integral without branching. In the compact formulation, `x[k̂, i]` is always 1, so the projection is integral while the columns are fractional; a pattern master has no original variables at all. | Vertigo.jl#128 |
 | Patterns and by hand: a bin must cost less than an artificial variable (10000) | There the cost of a bin is a fixed cost, which Phase 1 adds to reduced costs; with a larger cost, column generation ends `master_infeasible`. The compact formulation pays it through `y[k̂]` instead. | Vertigo.jl#126 |
 | Several profiles: one without a feasible pattern stops column generation | Even with a lower bound of 0 on its number of bins | Vertigo.jl#127 |
-| `apply_multiplicities!` writes into Vertigo's decomposition | The DML gives every subproblem the convexity bounds `(1, 1)` | Vertigo.jl#137, #84 |
-| The compact objective is written `sum(1.0 * y[k] for k in K)` | With one element in `K`, `sum(y[k] for k in K)` is a single variable; the DML keeps it as is, and column generation cannot modify such an objective | Vertigo.jl#137 |
 | The pattern layer accepts only some masters | Minimisation only, no constant in the objective, no master variable other than the columns, at most one lower and one upper convexity row per family. `Int` on `λ` is not used at the root. | Vertigo.jl#124 |
 | HiGHS is pinned to 1.24 | HiGHS.jl 1.27.0 reports wrong MIP objective values, and pricing reads them as reduced costs | guimarqu/VertigoCVRPDemo#1 |
 | Pricing is a HiGHS MIP solved at every iteration | No dedicated knapsack algorithm, so the larger instances take minutes | — |
