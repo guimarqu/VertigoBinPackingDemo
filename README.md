@@ -153,7 +153,6 @@ with the three formulations, and `master_infeasible` for the last one.
 | Patterns and by hand: a bin must cost less than an artificial variable (10000) | There the cost of a bin is a fixed cost, which Phase 1 adds to reduced costs; with a larger cost, column generation ends `master_infeasible`. The compact formulation pays it through `y[k̂]` instead. | Vertigo.jl#126 |
 | Several profiles: one without a feasible pattern stops column generation | Even with a lower bound of 0 on its number of bins | Vertigo.jl#127 |
 | The pattern layer accepts only some masters | Minimisation only, no constant in the objective, no master variable other than the columns, at most one lower and one upper convexity row per family. `Int` on `λ` is not used at the root. | Vertigo.jl#124 |
-| HiGHS is pinned to 1.24 | HiGHS.jl 1.27.0 reports wrong MIP objective values, and pricing reads them as reduced costs | guimarqu/VertigoCVRPDemo#1 |
 | Pricing is a HiGHS MIP solved at every iteration | No dedicated knapsack algorithm, so the larger instances take minutes | — |
 
 ## Credits
