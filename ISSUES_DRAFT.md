@@ -49,3 +49,10 @@ the pricer receives the active pairs only, with their duals.
 workspace is built, and the pricer replaces the model afterwards. A `primal_heuristic` that
 returns a solution should still fail, since it is checked during the search; this was not tried.
 If this order is meant to be supported, the documentation could give it as the workaround.
+
+## Already reported, not drafted again
+
+- #227, wrong bound or status when the time limit falls in Phase 0 or 1 of column generation.
+  Guard: `proved_root` in `run.jl` and `tools/complete_runs.jl`. `test/test_time_limit.jl`
+  triggers the bug by making a pricing call end after the limit, with a bin cost of 20001. One
+  of its tests expects Vertigo to be wrong: when it fails, the bug is fixed and the guard can go.

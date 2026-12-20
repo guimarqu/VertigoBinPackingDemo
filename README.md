@@ -193,7 +193,7 @@ What short runs show (see `AGENT_REPORT.md`; the full bench is pending):
 - It works on small trees. `Hard28_BPP119` is not IRUP: its root LP is 76, and 77 bins are
   proved optimal in 13 nodes. `Falkenauer_t60_01` closes in 3 nodes and `Falkenauer_t120_00`
   in about 1000, by finding the solution that the restricted master heuristic misses.
-- It does not close the four ANI instances tried, in 45 s and 700 to 900 nodes each: the bound
+- It does not close the four ANI instances tried, in 45 s and 600 to 1000 nodes each: the bound
   stays at 65 for an optimum of 66. Separating one pair at a time moves the LP value too little.
 - On Schwerin and Wäscher, items are light, the groups of linked items grow fast, and the
   fallback MIP slows the search down to about two nodes per second.
@@ -206,7 +206,8 @@ What short runs show (see `AGENT_REPORT.md`; the full bench is pending):
 | The pricer is set after the workspace is built | With the pricer set first, an initial solution throws a `MethodError`. In this order the solution is checked against the model, then the pricer replaces it | Vertigo.jl#182 |
 | Reading a solution uses Vertigo internals | There is no public access to the columns of an integer solution of identical subproblems | Vertigo.jl#155 |
 | No non-robust cuts | Vertigo has robust cuts only, on the original variables | Vertigo.jl#108 |
-| The time limit can be exceeded | Vertigo checks it between column generation iterations, not during a pricing call | — |
+| A run cut by the time limit at its root gives no bound from Vertigo | Vertigo can report a wrong bound, or `OPTIMAL`, when the limit falls in Phase 0 or 1 of column generation. Only the area bound Σw / C is kept. The bug was never seen with a bin cost of 1; the tests trigger it with a cost of 20001 | Vertigo.jl#227 |
+| The time limit can be exceeded | For the same reason, `tools/complete_runs.jl` lets the limit stop the search only between two nodes after the root. A run ends late by up to one node (90 s instead of 60 s on HARD0) | Vertigo.jl#227 |
 
 ## Credits
 
