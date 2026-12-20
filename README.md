@@ -214,3 +214,9 @@ What short runs show (see `AGENT_REPORT.md`; the full bench is pending):
 M. Delorme, M. Iori and S. Martello. BPPLIB: A library for bin packing and cutting stock
 problems. *Optimization Letters*, 12(2):235–250, 2018. The README of BPPLIB gives the origin
 of each set.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
+
+The BPPLIB instances are downloaded, not covered, and stay under CC BY-NC-ND 4.0.
