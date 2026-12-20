@@ -1,5 +1,5 @@
 # Copied from VertigoRosteringDemo, tools/complete_runs.jl, commit
-# 24ddca9a1607b6dcd7037724d37e4fde31a21226. The Vertigo bug is Vertigo.jl#227.
+# 6a2ac0daede57ce88ad4d666a85fe8c09ad354df. The Vertigo bug is Vertigo.jl#227.
 #
 # Guard against wrong bounds. When the time limit falls inside a column generation run, Vertigo
 # can call the node infeasible, drop it, and report a bound, or OPTIMAL, that is not proved.

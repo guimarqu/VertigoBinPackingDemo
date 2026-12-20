@@ -109,7 +109,7 @@ Before any LP, the better of the two heuristics reaches the BKS on 42 of 80 Falk
 
 - A root cut by the limit proves nothing: no bound from Vertigo, no `OPTIMAL`. The area bound
   Σw / C, which does not come from Vertigo, is kept. After the root, the limit stops the search
-  only between two nodes (`tools/complete_runs.jl`, copied from VertigoRosteringDemo 24ddca9).
+  only between two nodes (`tools/complete_runs.jl`, copied from VertigoRosteringDemo 6a2ac0d).
 - **Was this demo wrong before?** Not on any run seen. The bug needs a row that costs more to
   cover than an artificial variable (10000), and a bin costs 1. 208 runs of the old code with
   limits from 0 to 2 s, and cuts forced at every pricing call, gave no wrong bound.
