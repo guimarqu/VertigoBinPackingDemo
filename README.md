@@ -2,18 +2,9 @@
 
 Root column generation for bin packing with
 [Vertigo.jl](https://github.com/nablarise/Vertigo.jl), on the Falkenauer
-instances of [BPPLIB](https://github.com/mdelorme2/BPPLIB). The same
-decomposition is built three ways, and the script fails if they disagree:
-
-- **Compact** (`compact_decomposition` in `binpacking.jl`): the compact model
-  of one bin, indexed by Vertigo's `identical` index set, decomposed by
-  `@dantzig_wolfe` (Vertigo.jl#137, #156).
-- **Patterns** (`patterns.jl`): the master is written in plain JuMP over
-  families of patterns, as proposed in Vertigo.jl#124, now on hold in favour of
-  the compact one.
-- **By hand** (`hand_built_decomposition` in `binpacking.jl`): the master and
-  the pricing subproblem are fed to `DWReformulationBuilder` directly. This is
-  the reference for the other two.
+instances of [BPPLIB](https://github.com/mdelorme2/BPPLIB). The model is in `model.jl`.
+Two other constructions of the same decomposition, in `test/formulations/`,
+check it: one over patterns, one by hand.
 
 Only the root is solved. See the known limits below for why.
 
@@ -47,37 +38,6 @@ end
   a column counts towards the number of bins only when its bin is open, and
   the cost of `y[k̂]` is the cost of a bin, so the subproblem has no fixed cost.
 
-## The pattern formulation
-
-```julia
-@pattern BinFeasiblePatterns(profile::BinProfile, subproblem_model) begin
-    items = eachindex(profile.weights)
-    @variable(subproblem_model, assign_item[i in items], Bin)
-    @constraint(subproblem_model, sum(profile.weights[i] * assign_item[i] for i in items) <= profile.capacity)
-    @objective(subproblem_model, Min, 1.0)
-end
-
-master = Model()
-F = Dict(p => patterns(master, BinFeasiblePatterns(p)) for p in profiles)
-@variable(master, λ[p in profiles, q in F[p]] >= 0, Int, ColumnOf(q))
-@constraint(master, convexity_ub[p in profiles], sum(λ[p, q] for q in F[p]) <= p.nb_bins)
-@constraint(master, cover[i in items], sum(q.assign_item[i] * λ[p, q] for p in profiles, q in F[p]) >= 1)
-@objective(master, Min, sum(q.cost * λ[p, q] for p in profiles, q in F[p]))
-```
-
-- `q in F[p]` is never enumerated. Iterating a pattern set yields one symbolic
-  pattern, so `λ` has one entry per family. Column generation produces the
-  actual columns.
-- The fields of `q` are copies, in the master, of the subproblem variables.
-  `q.assign_item[i] * λ[p, q]` is then a bilinear term of one JuMP model, and
-  `compile_master` reads from it the coefficient of `assign_item[i]` in
-  `cover[i]`.
-- `ColumnOf(q)` tells which family each `λ` belongs to.
-- A row whose coefficient is the constant 1 for one family is that family's
-  convexity constraint. Its bound is the number of bins of that profile.
-- The constant of `q.cost` (1 per bin) becomes the subproblem's fixed cost,
-  and is removed from the pricing model.
-
 ## Requirements
 
 - Julia 1.11 or later.
@@ -89,7 +49,7 @@ F = Dict(p => patterns(master, BinFeasiblePatterns(p)) for p in profiles)
 ## Setup
 
 ```sh
-./tools/fetch_instances.sh                     # 160 Falkenauer instances into instances/
+./tools/fetch_instances.sh                     # 160 Falkenauer instances into instances/bpplib/
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
@@ -99,8 +59,9 @@ from BPPLIB at a pinned commit rather than copied into this repository.
 ## Run
 
 ```sh
-julia --project=. binpacking.jl instances/Falkenauer_u120_00.txt
-julia --project=. binpacking.jl instances/Falkenauer_u120_00.txt --items 18 --log
+julia --project=. run.jl instances/bpplib/falkenauer_u/Falkenauer_u120_00.txt
+julia --project=. run.jl instances/bpplib/falkenauer_u/Falkenauer_u120_00.txt --items 18 --log
+julia --project=. test/runtests.jl
 ```
 
 | Option | What it does |
@@ -109,9 +70,8 @@ julia --project=. binpacking.jl instances/Falkenauer_u120_00.txt --items 18 --lo
 | `--bins K` | Allow at most K bins (default: one per item) |
 | `--log` | Print Vertigo's column generation log |
 
-The output gives, for each formulation, the status, the master LP value, the
-dual bound, the number of bins it implies (the dual bound rounded up), and the
-time.
+The output gives the status, the master LP value, the
+dual bound, and the time.
 
 ## Results
 
@@ -137,13 +97,12 @@ solves the master LP and IP with HiGHS. This gives a reference that does not
 depend on Vertigo, for small instances (2^items subsets):
 
 ```sh
-julia --project=. tools/reference.jl instances/Falkenauer_u120_00.txt 14      # LP 5.6, IP 6
-julia --project=. tools/reference.jl instances/Falkenauer_u120_00.txt 18      # LP 7.1515, IP 8
-julia --project=. tools/reference.jl instances/Falkenauer_u120_00.txt 14 5    # infeasible
+julia --project=. tools/reference.jl instances/bpplib/falkenauer_u/Falkenauer_u120_00.txt 14      # LP 5.6, IP 6
+julia --project=. tools/reference.jl instances/bpplib/falkenauer_u/Falkenauer_u120_00.txt 18      # LP 7.1515, IP 8
+julia --project=. tools/reference.jl instances/bpplib/falkenauer_u/Falkenauer_u120_00.txt 14 5    # infeasible
 ```
 
-`binpacking.jl` with the same `--items` and `--bins` gives the same LP values
-with the three formulations, and `master_infeasible` for the last one.
+`run.jl` with the same `--items` and `--bins` gives the same LP values and `master_infeasible` for the last one.
 
 ## Known limits
 
