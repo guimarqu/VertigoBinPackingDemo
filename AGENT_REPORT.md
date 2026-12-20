@@ -18,7 +18,7 @@ The machine was shared (load average 4 to 10): the times are indicative.
 | 5 Branching | partial | Exact and tested, closes one non-IRUP instance, does not close ANI in 45 s |
 | 6 Bench | done | `--set quick`, `full` or one set. `full` was not run |
 
-Tests: `julia --project=. test/runtests.jl`, 1602 checks, all pass.
+Tests: `julia --project=. test/runtests.jl`, 1598 checks, all pass.
 
 ## 2. Quick set
 
@@ -126,7 +126,7 @@ julia --project=. tools/bench.jl --set full --time-limit 600                    
 julia --project=. tools/bench.jl --set full --time-limit 60 --branching yes     # with branching
 ```
 
-- **Root: at most about 24 h**, probably much less. Estimate: some 980 instances are left open
+- **Root: at most about 24 h**, probably much less. Estimate: some 980 instances (all AI and ANI assumed) are left open
   by the heuristics, with up to 60 s of restricted master each (16 h), plus the roots of the
   large AI and ANI (100 s each for 1002 items, solved twice). The 801-item ones were not timed.
 - **Branching at 600 s could take up to 164 h**, over the 48 h budget: hence 60 s above, for
@@ -137,7 +137,7 @@ julia --project=. tools/bench.jl --set full --time-limit 60 --branching yes     
 ## 6. To check first
 
 1. **The second constructive heuristic** (`fullest_bins`) was not asked for. It is what closes
-   Falkenauer_u1000_00 and many others at the root: the README says so, but it changes what
+   Falkenauer_u1000_00 and others at the root, so it changes what
    "closed at the root" measures.
 2. **Rounding.** LP values of AI are 1e-6 above an integer, and dual bounds up to 1e-3 below it.
    `BOUND_TOL = 1e-4` in `run.jl` follows Vertigo's own tolerance. The bench stops on any bound
