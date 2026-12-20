@@ -1,6 +1,6 @@
 # Solve one instance: puts together the model, the pricer and the primal heuristics.
 #
-#   julia --project=. run.jl INSTANCE [--items N] [--time-limit S] [--mip]
+#   julia --project=. run.jl INSTANCE [--branch] [--items N] [--time-limit S] [--mip]
 using HiGHS
 using JuMP
 using Vertigo
@@ -12,21 +12,24 @@ using Vertigo.Reformulation: mapped_original_var
 
 include("model.jl")
 include("pricers/knapsack_dp.jl")
+include("branching/pair_model.jl")
+include("pricers/knapsack_pairs.jl")
 include("tools/read_instance.jl")
-include("tools/best_fit.jl")
+include("tools/heuristics.jl")
 include("tools/check_solution.jl")
 
 """
 What a run proved and found. `bins` is a checked solution; `lp` is the root LP value, or
-`nothing` if it was not solved in time.
+`nothing` if the time ran out first.
 """
 struct BinPackingResult
     bins::Vector{Vector{Int}}
     dual_bound::Float64
     lp::Union{Nothing,Float64}
-    root_time::Float64    # seconds of the root column generation, without the heuristic
-    time::Float64         # seconds of the whole run
-    nodes::Int
+    root_time::Float64                   # seconds of the root column generation
+    time::Float64                        # seconds of the whole run
+    nodes::Int                           # of branch-and-price, 0 without a search
+    search::Union{Nothing,BPOutput}      # `nothing` when the root closed the instance
 end
 
 # Vertigo checks its dual bounds up to this tolerance: a bound this close above an integer
@@ -38,13 +41,13 @@ lower_bound(result) = round_up(result.dual_bound)
 is_closed(result) = lower_bound(result) >= length(result.bins)
 
 """
-    solve_root(decomposition; silent = true) -> ColGenOutput
+    solve_root(decomposition; time_limit = Inf) -> ColGenOutput
 
 Solve the master LP by column generation, and nothing else.
 """
-function solve_root(decomposition; silent = true)
-    workspace = ColGenWorkspace(decomposition, ColGenConfig(; silent, max_cg_iterations = 100_000))
-    return run_column_generation(silent ? workspace : ColGenLoggerWorkspace(workspace))
+function solve_root(decomposition; time_limit = Inf)
+    config = ColGenConfig(; silent = true, max_cg_iterations = 100_000, time_limit)
+    return run_column_generation(ColGenWorkspace(decomposition, config))
 end
 
 """
@@ -55,9 +58,15 @@ pricing MIP.
 """
 function jump_decomposition(inst; nb_bins = length(inst.w))
     model = build_model(inst; nb_bins)
+    set_highs!(model)
+    return model, decompose(model)
+end
+
+# HiGHS has one thread pool per process: every model must ask for the same size.
+function set_highs!(model)
     set_optimizer(model, HiGHS.Optimizer)
     set_silent(model)
-    return model, decompose(model)
+    set_attribute(model, "threads", 1)
 end
 
 # The variables of the bin, in the order of `bin_pricer`.
@@ -89,67 +98,94 @@ function root_decomposition(inst; nb_bins = length(inst.w), use_mip = false)
 end
 
 """
-    solve_at_root(inst; time_limit = 600.0, use_mip = false) -> BinPackingResult
+    solve(inst; branching = false, time_limit = 600.0, use_mip = false) -> BinPackingResult
 
-Best-fit decreasing, then the root LP, then the restricted master heuristic: an integer
-program over the columns generated, when the first two do not close the instance.
+Solve `inst` in three steps, as long as the bounds do not meet:
+1. two constructive heuristics;
+2. the root LP, whose value rounded up is a lower bound;
+3. branch-and-price. On the model of model.jl it can only run the root node and Vertigo's
+   restricted master heuristic, an integer program over the columns. With `branching`, it
+   runs on the pair model, where it can branch.
+
+`use_mip` prices the root with a HiGHS MIP instead of the dynamic program, to compare them.
 """
-function solve_at_root(inst; time_limit = 600.0, use_mip = false)
+function solve(inst; branching = false, time_limit = 600.0, use_mip = false)
     start = time()
-    bins = best_fit_decreasing(inst)
-    model, decomposition = jump_decomposition(inst)
-    variables = bin_variables(model)
-    # Vertigo calls `primal_heuristic` after column generation and before the restricted
-    # master heuristic: it only reads the clock here.
-    root_end = Ref(Inf)
-    read_clock(_) = (root_end[] = time(); nothing)
-    config = BranchCutPriceConfig(;
-        # Without rounding, column generation converges to the LP value.
-        colgen = ColGenConfig(;
-            silent = true, integer_objective = false, max_cg_iterations = 100_000
-        ),
-        node_limit = 1, time_limit, rmp_time_ratio = Inf, rmp_time_limit = 60.0,
-        initial_solution = external_solution(variables, bins), primal_heuristic = read_clock
-    )
-    workspace = BranchCutPriceWorkspace(decomposition, config)
-    if !use_mip
-        # After the workspace: building it checks the initial solution against the model of
-        # the subproblem, which the pricer replaces (Vertigo.jl#182).
-        pricer = bin_pricer(inst; max_columns = nb_columns_per_call(inst))
-        set_pricer!(pricer, decomposition, variables)
-    end
-    output = run_branch_and_price(workspace)
-    stop = time()
+    bins = argmin(length, (best_fit_decreasing(inst), fullest_bins(inst)))
+    root_start = time()
+    root = solve_root(root_decomposition(inst; use_mip); time_limit = time_limit - (root_start - start))
+    root_time = time() - root_start
+    # The area bound holds even if the time runs out before any dual bound is proved.
+    dual_bound = max(sum(inst.w) / inst.C, something(root.incumbent_dual_bound, -Inf))
+    lp = root.status == optimal ? root.master_lp_obj : nothing
 
-    found = incumbent_bins(decomposition, workspace, output, variables)
-    if length(found) < length(bins)
-        bins = found
+    search = nothing
+    time_left = time_limit - (time() - start)
+    if round_up(dual_bound) < length(bins) && time_left > 0
+        search, found = branching ?
+            search_pair_model(inst, bins, time_left) : search_compact_model(inst, bins, time_left)
+        dual_bound = max(dual_bound, search.best_dual_bound)
+        bins = argmin(length, (bins, found))
     end
     check_solution(inst, bins)
-    return BinPackingResult(
-        # The area bound holds even if the time runs out before any dual bound is proved.
-        bins, max(output.best_dual_bound, sum(inst.w) / inst.C), output.root_lp_value,
-        min(root_end[], stop) - start, stop - start, output.nodes_explored
+    nodes = isnothing(search) ? 0 : search.nodes_explored
+    return BinPackingResult(bins, dual_bound, lp, root_time, time() - start, nodes, search)
+end
+
+# Both searches return the output of Vertigo and the items of each bin of its best solution.
+
+function search_compact_model(inst, bins, time_limit)
+    model, decomposition = jump_decomposition(inst)
+    variables = bin_variables(model)
+    pricer = bin_pricer(inst; max_columns = nb_columns_per_call(inst))
+    # The root is the only node: the heuristic may take a minute.
+    return _search(decomposition, variables, pricer, bins, time_limit; rmp_time_ratio = Inf)
+end
+
+function search_pair_model(inst, bins, time_limit)
+    pairs = compatible_pairs(inst)
+    model = build_pair_model(inst, pairs)
+    set_highs!(model)
+    decomposition = decompose_pair_model(model)
+    k = only(only(axes(model[:y])))
+    variables = [bin_variables(model); [model[:t][k, p] for p in eachindex(pairs)]]
+    pricer = pair_pricer(inst, pairs; max_columns = nb_columns_per_call(inst))
+    return _search(decomposition, variables, pricer, bins, time_limit; pairs)
+end
+
+function _search(decomposition, variables, pricer, bins, time_limit; pairs = [], options...)
+    n = length(variables) - 1 - length(pairs)
+    config = BranchCutPriceConfig(;
+        colgen = ColGenConfig(; silent = true, max_cg_iterations = 100_000),
+        time_limit, initial_solution = external_solution(variables, n, pairs, bins), options...
     )
+    workspace = BranchCutPriceWorkspace(decomposition, config)
+    # After the workspace: building it checks the initial solution against the model of the
+    # subproblem, which the pricer replaces (Vertigo.jl#182).
+    set_pricer!(pricer, decomposition, variables)
+    output = run_branch_and_price(workspace)
+    return output, incumbent_bins(decomposition, workspace, output, variables[1:n])
 end
 
-# A solution in the format of `initial_solution`: one dictionary per bin.
-function external_solution(variables, bins)
-    y = variables[end]
-    return [
-        merge(Dict(variables[i] => 1.0 for i in items), Dict(y => 1.0)) for items in bins
-    ]
+# A solution in the format of `initial_solution`: one dictionary per bin. `variables` holds the
+# x of the `n` items, then y, then one variable per pair.
+function external_solution(variables, n, pairs, bins)
+    return map(bins) do items
+        used = [items; n + 1; [n + 1 + p for (p, pair) in enumerate(pairs) if pair ⊆ items]]
+        Dict(variables[v] => 1.0 for v in used)
+    end
 end
 
 """
-    incumbent_bins(decomposition, workspace, output, variables) -> Vector{Vector{Int}}
+    incumbent_bins(decomposition, workspace, output, x) -> Vector{Vector{Int}}
 
-The items of each bin of the best solution of a branch-and-price run. The master covers each
-item at least once: an item in several bins is kept in the first one.
+The items of each bin of the best solution of a branch-and-price run, where `x[i]` is the
+variable of item `i`. The master of model.jl covers each item at least once: an item in
+several bins is kept in the first one.
 """
-function incumbent_bins(decomposition, workspace, output, variables)
+function incumbent_bins(decomposition, workspace, output, x)
     pool = columns(bp_pool(workspace.ws))
-    item_of = Dict(x => i for (i, x) in enumerate(variables[1:(end - 1)]))
+    item_of = Dict(variable => i for (i, variable) in enumerate(x))
     is_packed = falses(length(item_of))
     bins = Vector{Int}[]
     for (column_variable, nb_copies) in output.incumbent.non_zero_integral, _ in 1:nb_copies
@@ -157,7 +193,7 @@ function incumbent_bins(decomposition, workspace, output, variables)
         items = Int[]
         for (variable, _) in column_nonzero_entries(column)
             original = mapped_original_var(decomposition, column_sp_id(column), variable)
-            i = get(item_of, original, 0)    # 0 for y
+            i = get(item_of, original, 0)    # 0 for another variable
             if i > 0 && !is_packed[i]
                 push!(items, i)
                 is_packed[i] = true
@@ -176,13 +212,14 @@ const USAGE = """
 usage: julia --project=. run.jl INSTANCE [options]
 
   INSTANCE         a file in the BPP format of BPPLIB
+  --branch         branch on pairs of items if the root does not close (experimental)
   --items N        keep N items spread over the instance
   --time-limit S   seconds (default: 600)
-  --mip            price with a HiGHS MIP instead of the dynamic program
+  --mip            price the root with a HiGHS MIP instead of the dynamic program
 """
 
 function parse_args(args)
-    options = Dict{String,Any}("mip" => false, "time-limit" => 600.0)
+    options = Dict{String,Any}("mip" => false, "branch" => false, "time-limit" => 600.0)
     k = 1
     while k <= length(args)
         arg = args[k]
@@ -192,8 +229,8 @@ function parse_args(args)
         elseif arg == "--time-limit" && k < length(args)
             options["time-limit"] = parse(Float64, args[k + 1])
             k += 1
-        elseif arg == "--mip"
-            options["mip"] = true
+        elseif arg in ("--mip", "--branch")
+            options[arg[3:end]] = true
         elseif startswith(arg, "-") || haskey(options, "path")
             return nothing
         else
@@ -208,6 +245,9 @@ function report(inst, result)
     println("root LP      ", something(result.lp, "not solved"))
     println("lower bound  ", lower_bound(result))
     println("bins         ", length(result.bins), is_closed(result) ? " (optimal)" : "")
+    if !isnothing(result.search)
+        println("search       ", result.search.status, ", ", result.nodes, " nodes")
+    end
     println("time         ", round(result.time; digits = 1), " s")
     if length(inst.w) <= 20
         for (b, items) in enumerate(result.bins)
@@ -228,8 +268,8 @@ function main(args)
         inst = keep_items(inst, options["items"])
     end
     println(inst.name, ": ", length(inst.w), " items, capacity ", inst.C)
-    time_limit = options["time-limit"]
-    report(inst, solve_at_root(inst; time_limit, use_mip = options["mip"]))
+    report(inst, solve(inst; branching = options["branch"],
+        time_limit = options["time-limit"], use_mip = options["mip"]))
     return 0
 end
 

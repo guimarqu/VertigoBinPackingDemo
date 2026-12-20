@@ -32,28 +32,38 @@ function KnapsackDP(w, C)
 end
 
 """
-    solve_knapsack_dp!(dp, profits) -> (profit, items)
+    solve_knapsack_dp!(dp, profits; capacity = dp.C) -> (profit, items)
 
-A subset of items that fits in the knapsack, with the largest total profit. Profits are any
-real numbers.
+A subset of items of weight at most `capacity <= dp.C`, with the largest total profit.
+Profits are any real numbers.
 """
-function solve_knapsack_dp!(dp, profits)
+function solve_knapsack_dp!(dp, profits; capacity = dp.C)
+    candidates = fill_table!(dp, profits)
+    return dp.best[capacity + 1], read_items(dp, candidates, capacity)
+end
+
+# Solve the knapsack for every capacity up to `dp.C`: afterwards, `dp.best[c + 1]` is the best
+# profit for capacity c, and `read_items` gives the items. Returns the items considered.
+function fill_table!(dp, profits)
     candidates = _useful_items(profits, dp.w, dp.C)
     fill!(dp.best, 0.0)
     for (k, i) in enumerate(candidates)
         dp.best, dp.previous = dp.previous, dp.best
         _add_item!(dp.best, view(dp.taken, :, k), dp.previous, profits[i], dp.w[i])
     end
+    return candidates
+end
 
+function read_items(dp, candidates, capacity)
     items = Int[]
-    c = dp.C
+    c = capacity
     for k in reverse(eachindex(candidates))
         if dp.taken[c + 1, k]
             push!(items, candidates[k])
             c -= dp.w[candidates[k]]
         end
     end
-    return dp.best[dp.C + 1], items
+    return items
 end
 
 # The items that can be in an optimal solution: of positive profit, and among the ⌊C / v⌋

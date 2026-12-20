@@ -28,6 +28,8 @@ end
 function _solve_master(inst, patterns, nb_bins; integer)
     master = Model(HiGHS.Optimizer)
     set_silent(master)
+    # HiGHS has one thread pool per process: every model must ask for the same size.
+    set_attribute(master, "threads", 1)
     @variable(master, λ[eachindex(patterns)] >= 0, integer = integer)
     @constraint(master, [i in eachindex(inst.w)],
         sum(λ[p] for p in eachindex(patterns) if i in patterns[p]) >= 1)

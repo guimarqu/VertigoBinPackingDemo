@@ -3,8 +3,8 @@ using Random
 # The best reduced cost of a bin, by a HiGHS MIP.
 function mip_pricing_value(inst, costs)
     n = length(inst.w)
-    model = Model(HiGHS.Optimizer)
-    set_silent(model)
+    model = Model()
+    set_highs!(model)
     @variable(model, x[1:n], Bin)
     @variable(model, y, Bin)
     @constraint(model, sum(inst.w[i] * x[i] for i in 1:n) <= inst.C * y)
