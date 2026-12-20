@@ -103,9 +103,9 @@ end
 Solve `inst` in three steps, as long as the bounds do not meet:
 1. two constructive heuristics;
 2. the root LP, whose value rounded up is a lower bound;
-3. branch-and-price. On the model of model.jl it can only run the root node and Vertigo's
+3. branch-and-price. On the model of model.jl it stops after the root node and Vertigo's
    restricted master heuristic, an integer program over the columns. With `branching`, it
-   runs on the pair model, where it can branch.
+   runs on the pair model, where branching is useful.
 
 `use_mip` prices the root with a HiGHS MIP instead of the dynamic program, to compare them.
 """
@@ -138,12 +138,20 @@ function search_compact_model(inst, bins, time_limit)
     model, decomposition = jump_decomposition(inst)
     variables = bin_variables(model)
     pricer = bin_pricer(inst; max_columns = nb_columns_per_call(inst))
-    # The root is the only node: the heuristic may take a minute.
-    return _search(decomposition, variables, pricer, bins, time_limit; rmp_time_ratio = Inf)
+    # Branching on x is useless: Σ_k x[k, i] is 1, or above 1 for an item covered twice, which
+    # a child node only forbids. Stop at the root and give the heuristic up to a minute.
+    return _search(decomposition, variables, pricer, bins, time_limit;
+        node_limit = 1, rmp_time_ratio = Inf)
 end
+
+# Each pair is a variable of the subproblem, with a reduced cost to update at every iteration.
+const MAX_PAIRS = 50_000
 
 function search_pair_model(inst, bins, time_limit)
     pairs = compatible_pairs(inst)
+    if length(pairs) > MAX_PAIRS
+        return search_compact_model(inst, bins, time_limit)
+    end
     model = build_pair_model(inst, pairs)
     set_highs!(model)
     decomposition = decompose_pair_model(model)

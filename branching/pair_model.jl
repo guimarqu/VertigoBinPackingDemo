@@ -1,7 +1,7 @@
 # Experimental: a compact model on which Vertigo can branch.
 #
-# In model.jl, Σ_k x[k, i] = 1 in every solution, so there is nothing to branch on. Ryan and
-# Foster branch on two items being in the same bin or not. Vertigo branches on original
+# In model.jl, Σ_k x[k, i] = 1 as soon as no item is covered twice, even when the columns are
+# fractional: branching on it does not separate fractional solutions. Ryan and Foster branch on two items being in the same bin or not. Vertigo branches on original
 # variables, so this model adds one per pair: t[k, p] = 1 if the items of pair p are both in
 # bin k. Its sum over the bins is 0 or 1 in an integer solution, and Vertigo's branches on it,
 # <= 0 and >= 1, are the "apart" and "together" of Ryan and Foster.

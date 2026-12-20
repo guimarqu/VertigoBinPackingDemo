@@ -1,6 +1,7 @@
 # Benchmark runner.
 #
 #   julia --project=. tools/bench.jl --set quick|full|<name> [--time-limit S] [--threads 1]
+#       [--branching yes|no] [--pricer dp|mip]
 #
 # <name> is a folder of instances/bpplib/, for instance hard28. Writes
 # results/<UTC timestamp>-<set>.csv and .json, and prints a table per instance set.
@@ -40,6 +41,17 @@ end
 
 gap_pct(upper, lower) = 100 * (upper - lower) / upper
 
+# The step that made the bounds meet: the root LP with the constructive heuristics, the
+# restricted master heuristic at the root of the search, or branching.
+function closed_by(result)
+    if !is_closed(result)
+        return nothing
+    elseif isnothing(result.search)
+        return "root"
+    end
+    return result.nodes <= 1 ? "restricted master" : "branching"
+end
+
 function bench_row(inst, set, result, bks, machine)
     primal = length(result.bins)
     dual = lower_bound(result)
@@ -55,7 +67,7 @@ function bench_row(inst, set, result, bks, machine)
         "bks" => bks.value, "bks_optimal" => bks.optimal,
         "gap_pct" => gap_pct(primal, dual), "gap_to_bks_pct" => gap_pct(primal, bks.value),
         "nodes" => result.nodes, "bfd" => length(best_fit_decreasing(inst)),
-        "irup" => has_irup, "closed_by" => is_closed(result) ? "root" : nothing
+        "irup" => has_irup, "closed_by" => closed_by(result)
     )
     return merge(values, machine)
 end
@@ -87,47 +99,63 @@ function write_results(rows, base)
 end
 
 function print_set_table(rows)
-    println("\n| Set | Instances | Optimal | Primal = BKS | IRUP | Mean time (s) | Max time (s) |")
-    println("|---|---|---|---|---|---|---|")
+    println("\n| Set | Instances | IRUP | Primal = BKS | Closed by the root | by the restricted " *
+        "master | by branching | Open | Mean time (s) | Max time (s) |")
+    println("|---|---|---|---|---|---|---|---|---|---|")
     for set in unique(row["set"] for row in rows)
         of_set = filter(row -> row["set"] == set, rows)
         times = [row["time_s"] for row in of_set]
-        @printf("| %s | %d | %d | %d | %d | %.2f | %.2f |\n", set, length(of_set),
-            count(row -> row["status"] == "optimal", of_set),
+        nb_closed_by(step) = count(row -> row["closed_by"] == step, of_set)
+        @printf("| %s | %d | %d | %d | %d | %d | %d | %d | %.2f | %.2f |\n", set, length(of_set),
+            count(row -> row["irup"] === true, of_set),
             count(row -> row["primal_bound"] == row["bks"], of_set),
-            count(row -> row["irup"] === true, of_set), sum(times) / length(times), maximum(times))
+            nb_closed_by("root"), nb_closed_by("restricted master"), nb_closed_by("branching"),
+            nb_closed_by(nothing), sum(times) / length(times), maximum(times))
     end
 end
 
 function parse_bench_args(args)
-    options = Dict("set" => "quick", "time-limit" => "600", "threads" => "1")
+    options = Dict("set" => "quick", "time-limit" => "600", "threads" => "1",
+        "branching" => "no", "pricer" => "dp")
     for (flag, value) in Iterators.partition(args, 2)
         haskey(options, flag[3:end]) || error("unknown option $flag")
         options[flag[3:end]] = value
     end
     options["threads"] == "1" || error("only --threads 1 is supported")
-    return options["set"], parse(Float64, options["time-limit"])
+    solver_options = (
+        time_limit = parse(Float64, options["time-limit"]),
+        branching = options["branching"] == "yes", use_mip = options["pricer"] == "mip"
+    )
+    return options["set"], solver_options
+end
+
+# Run every step once, so that the first instance does not pay for the compilation.
+function _compile(solver_options)
+    inst = read_instance(joinpath(ROOT, "instances", "example.txt"))
+    solve(inst; solver_options...)
+    search = solver_options.branching ? search_pair_model : search_compact_model
+    search(inst, [[i] for i in eachindex(inst.w)], 60.0)
 end
 
 function bench(args)
-    set, time_limit = parse_bench_args(args)
+    set, solver_options = parse_bench_args(args)
     bks = read_bks()
     machine = machine_info()
-    solve_at_root(read_instance(joinpath(ROOT, "instances", "example.txt")))    # compile first
+    _compile(solver_options)
     mkpath(joinpath(ROOT, "results"))
     stamp = Dates.format(now(UTC), "yyyymmddTHHMMSS") * "Z"
     base = joinpath(ROOT, "results", "$stamp-$set")
     rows = Dict{String,Any}[]
     for path in instance_paths(set)
         inst = read_instance(path)
-        result = solve_at_root(inst; time_limit)
+        result = solve(inst; solver_options...)
         row = bench_row(inst, basename(dirname(path)), result, bks[inst.name], machine)
         check_against_bks(row)
         push!(rows, row)
         write_results(rows, base)    # after each instance: an interrupted run keeps its rows
-        @printf("%-22s %-8s LP %12.6f  bounds %4d %4d  BKS %4d  %8.2f s\n", inst.name,
-            row["status"], something(result.lp, NaN), row["dual_bound"], row["primal_bound"],
-            row["bks"], result.time)
+        @printf("%-22s %-17s LP %12.6f  bounds %4d %4d  BKS %4d  nodes %4d  %8.2f s\n", inst.name,
+            something(row["closed_by"], "open"), something(result.lp, NaN), row["dual_bound"], row["primal_bound"],
+            row["bks"], result.nodes, result.time)
         flush(stdout)
     end
     print_set_table(rows)
