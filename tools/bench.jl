@@ -41,11 +41,13 @@ end
 
 gap_pct(upper, lower) = 100 * (upper - lower) / upper
 
-# The step that made the bounds meet: the root LP with the constructive heuristics, the
+# The step that made the bounds meet: the area bound when the root LP was cut, the root LP with the constructive heuristics, the
 # restricted master heuristic at the root of the search, or branching.
 function closed_by(result)
     if !is_closed(result)
         return nothing
+    elseif isnothing(result.lp)
+        return "area bound"
     elseif isnothing(result.search)
         return "root"
     end

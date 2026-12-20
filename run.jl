@@ -5,9 +5,9 @@ using HiGHS
 using JuMP
 using Vertigo
 import MathOptInterface as MOI
-# Internal functions of Vertigo, which has no public way to read the columns of an integer
+# Internal names of Vertigo. The branching rule is the default one. For the others, Vertigo has no public way to read the columns of an integer
 # solution of identical subproblems yet (Vertigo.jl#155).
-using Vertigo.Branching: bp_pool
+using Vertigo.Branching: bp_pool, MostFractionalBranching
 using Vertigo.Reformulation: mapped_original_var
 
 include("model.jl")
@@ -17,10 +17,12 @@ include("pricers/knapsack_pairs.jl")
 include("tools/read_instance.jl")
 include("tools/heuristics.jl")
 include("tools/check_solution.jl")
+include("tools/complete_runs.jl")
 
 """
 What a run proved and found. `bins` is a checked solution; `lp` is the root LP value, or
-`nothing` if the time ran out first.
+`nothing` if the time ran out first. Nothing in it relies on a root that the time limit cut
+(see tools/complete_runs.jl).
 """
 struct BinPackingResult
     bins::Vector{Vector{Int}}
@@ -29,7 +31,7 @@ struct BinPackingResult
     root_time::Float64                   # seconds of the root column generation
     time::Float64                        # seconds of the whole run
     nodes::Int                           # of branch-and-price, 0 without a search
-    search::Union{Nothing,BPOutput}      # `nothing` when the root closed the instance
+    search::Union{Nothing,String}        # how the search ended, `nothing` without one
 end
 
 # Vertigo checks its dual bounds up to this tolerance: a bound this close above an integer
@@ -48,6 +50,21 @@ Solve the master LP by column generation, and nothing else.
 function solve_root(decomposition; time_limit = Inf)
     config = ColGenConfig(; silent = true, max_cg_iterations = 100_000, time_limit)
     return run_column_generation(ColGenWorkspace(decomposition, config))
+end
+
+"""
+    proved_root(decomposition, time_limit) -> (lp, bound)
+
+The root LP value and its dual bound, or `(nothing, -Inf)` if the time limit cut the run.
+Vertigo can then report a wrong status and a wrong bound (Vertigo.jl#227).
+"""
+function proved_root(decomposition, time_limit)
+    start = time()
+    output = solve_root(decomposition; time_limit)
+    if time() - start >= time_limit || output.status != optimal
+        return nothing, -Inf
+    end
+    return output.master_lp_obj, output.incumbent_dual_bound
 end
 
 """
@@ -113,26 +130,30 @@ function solve(inst; branching = false, time_limit = 600.0, use_mip = false)
     start = time()
     bins = argmin(length, (best_fit_decreasing(inst), fullest_bins(inst)))
     root_start = time()
-    root = solve_root(root_decomposition(inst; use_mip); time_limit = time_limit - (root_start - start))
+    decomposition = root_decomposition(inst; use_mip)
+    lp, root_bound = proved_root(decomposition, time_limit - (time() - start))
     root_time = time() - root_start
-    # The area bound holds even if the time runs out before any dual bound is proved.
-    dual_bound = max(sum(inst.w) / inst.C, something(root.incumbent_dual_bound, -Inf))
-    lp = root.status == optimal ? root.master_lp_obj : nothing
+    # The area bound does not come from Vertigo: it holds even if the root was cut.
+    dual_bound = max(sum(inst.w) / inst.C, root_bound)
 
-    search = nothing
+    search, nodes = nothing, 0
     time_left = time_limit - (time() - start)
-    if round_up(dual_bound) < length(bins) && time_left > 0
-        search, found = branching ?
+    if !isnothing(lp) && round_up(dual_bound) < length(bins) && time_left > 0
+        output, found, is_proved = branching ?
             search_pair_model(inst, bins, time_left) : search_compact_model(inst, bins, time_left)
-        dual_bound = max(dual_bound, search.best_dual_bound)
+        search = is_proved ? string(output.status) : "cut at its root, proves nothing"
+        nodes = output.nodes_explored
+        if is_proved
+            dual_bound = max(dual_bound, output.best_dual_bound)
+        end
         bins = argmin(length, (bins, found))
     end
     check_solution(inst, bins)
-    nodes = isnothing(search) ? 0 : search.nodes_explored
     return BinPackingResult(bins, dual_bound, lp, root_time, time() - start, nodes, search)
 end
 
-# Both searches return the output of Vertigo and the items of each bin of its best solution.
+# Both searches return the output of Vertigo, the items of each bin of its best solution, and
+# whether the status and the bound of the output can be trusted.
 
 function search_compact_model(inst, bins, time_limit)
     model, decomposition = jump_decomposition(inst)
@@ -163,16 +184,19 @@ end
 
 function _search(decomposition, variables, pricer, bins, time_limit; pairs = [], options...)
     n = length(variables) - 1 - length(pairs)
+    strategy = CompleteRuns(MostFractionalBranching())
     config = BranchCutPriceConfig(;
         colgen = ColGenConfig(; silent = true, max_cg_iterations = 100_000),
-        time_limit, initial_solution = external_solution(variables, n, pairs, bins), options...
+        time_limit, initial_solution = external_solution(variables, n, pairs, bins),
+        branching_strategy = strategy, options...
     )
     workspace = BranchCutPriceWorkspace(decomposition, config)
     # After the workspace: building it checks the initial solution against the model of the
     # subproblem, which the pricer replaces (Vertigo.jl#182).
     set_pricer!(pricer, decomposition, variables)
     output = run_branch_and_price(workspace)
-    return output, incumbent_bins(decomposition, workspace, output, variables[1:n])
+    found = incumbent_bins(decomposition, workspace, output, variables[1:n])
+    return output, found, strategy.is_root_complete[]
 end
 
 # A solution in the format of `initial_solution`: one dictionary per bin. `variables` holds the
@@ -254,7 +278,7 @@ function report(inst, result)
     println("lower bound  ", lower_bound(result))
     println("bins         ", length(result.bins), is_closed(result) ? " (optimal)" : "")
     if !isnothing(result.search)
-        println("search       ", result.search.status, ", ", result.nodes, " nodes")
+        println("search       ", result.search, ", ", result.nodes, " nodes")
     end
     println("time         ", round(result.time; digits = 1), " s")
     if length(inst.w) <= 20
