@@ -16,6 +16,9 @@
 
 using JuMP
 using Vertigo
+using Vertigo: DWReformulation, DWReformulationBuilder, PricingSubproblemId, TaggedCI,
+    add_coupling_coefficient!, add_coupling_constraint!, add_sp_variable!, add_subproblem!,
+    build, set_models!, sp_model
 import MathOptInterface as MOI
 
 # ── Pattern families ─────────────────────────────────────────────────────────

@@ -1,4 +1,4 @@
-"""Write instances/bks.csv from the solutions workbook of BPPLIB.
+"""Write benchmark/bks.csv from the solutions workbook of BPPLIB.
 
     python3 -I tools/make_bks.py
 
@@ -76,10 +76,10 @@ def main():
                     f"BPPLIB Solutions.xlsx sheet '{sheet}'", PAGE_URL, today,
                 ]))
     lines.sort(key=lambda line: line[:2])
-    target = pathlib.Path(__file__).parent.parent / "instances" / "bks.csv"
+    target = pathlib.Path(__file__).parent.parent / "benchmark" / "bks.csv"
     with open(target, "w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
-        writer.writerow(["instance", "set", "bks", "optimal", "lb", "objective_convention",
+        writer.writerow(["instance", "set", "value", "proved", "bound", "objective_convention",
                          "source", "source_url", "retrieved_on"])
         writer.writerows(line[2] for line in lines)
     print(f"{len(lines)} instances in {target}")

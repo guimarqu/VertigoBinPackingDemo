@@ -25,7 +25,7 @@ const COLUMNS = [
 ]
 
 function read_bks()
-    rows = split.(readlines(joinpath(ROOT, "instances", "bks.csv"))[2:end], ",")
+    rows = split.(readlines(joinpath(ROOT, "benchmark", "bks.csv"))[2:end], ",")
     return Dict(row[1] => (value = parse(Int, row[3]), optimal = row[4] == "true") for row in rows)
 end
 

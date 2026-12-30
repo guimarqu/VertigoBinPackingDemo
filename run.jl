@@ -5,24 +5,26 @@ using HiGHS
 using JuMP
 using Vertigo
 import MathOptInterface as MOI
+# Public but no longer exported by recent versions of Vertigo.
+using Vertigo: BranchCutPriceWorkspace, ColGenWorkspace, optimal, run_branch_and_price,
+    run_column_generation
 # Internal names of Vertigo. The branching rule is the default one. For the others, Vertigo has no public way to read the columns of an integer
 # solution of identical subproblems yet (Vertigo.jl#155).
 using Vertigo.Branching: bp_pool, MostFractionalBranching
 using Vertigo.Reformulation: mapped_original_var
 
 include("model.jl")
+include("decomposition.jl")
 include("pricers/knapsack_dp.jl")
 include("branching/pair_model.jl")
 include("pricers/knapsack_pairs.jl")
 include("tools/read_instance.jl")
 include("tools/heuristics.jl")
 include("tools/check_solution.jl")
-include("tools/complete_runs.jl")
 
 """
 What a run proved and found. `bins` is a checked solution; `lp` is the root LP value, or
-`nothing` if the time ran out first. Nothing in it relies on a root that the time limit cut
-(see tools/complete_runs.jl).
+`nothing` if the time ran out first.
 """
 struct BinPackingResult
     bins::Vector{Vector{Int}}
@@ -53,28 +55,13 @@ function solve_root(decomposition; time_limit = Inf)
 end
 
 """
-    proved_root(decomposition, time_limit) -> (lp, bound)
-
-The root LP value and its dual bound, or `(nothing, -Inf)` if the time limit cut the run.
-Vertigo can then report a wrong status and a wrong bound (Vertigo.jl#227).
-"""
-function proved_root(decomposition, time_limit)
-    start = time()
-    output = solve_root(decomposition; time_limit)
-    if time() - start >= time_limit || output.status != optimal
-        return nothing, -Inf
-    end
-    return output.master_lp_obj, output.incumbent_dual_bound
-end
-
-"""
     jump_decomposition(inst; nb_bins) -> (model, DWReformulation)
 
 The decomposition of `inst` with HiGHS for the master LP and, until a pricer is set, for the
 pricing MIP.
 """
 function jump_decomposition(inst; nb_bins = length(inst.w))
-    model = build_model(inst; nb_bins)
+    model = build_model(inst; K = identical_bins(nb_bins))
     set_highs!(model)
     return model, decompose(model)
 end
@@ -131,29 +118,26 @@ function solve(inst; branching = false, time_limit = 600.0, use_mip = false)
     bins = argmin(length, (best_fit_decreasing(inst), fullest_bins(inst)))
     root_start = time()
     decomposition = root_decomposition(inst; use_mip)
-    lp, root_bound = proved_root(decomposition, time_limit - (time() - start))
+    root = solve_root(decomposition; time_limit = time_limit - (time() - start))
     root_time = time() - root_start
-    # The area bound does not come from Vertigo: it holds even if the root was cut.
-    dual_bound = max(sum(inst.w) / inst.C, root_bound)
+    lp = root.status == optimal ? root.master_lp_obj : nothing
+    dual_bound = max(sum(inst.w) / inst.C, something(root.incumbent_dual_bound, -Inf))
 
     search, nodes = nothing, 0
     time_left = time_limit - (time() - start)
     if !isnothing(lp) && round_up(dual_bound) < length(bins) && time_left > 0
-        output, found, is_proved = branching ?
+        output, found = branching ?
             search_pair_model(inst, bins, time_left) : search_compact_model(inst, bins, time_left)
-        search = is_proved ? string(output.status) : "cut at its root, proves nothing"
+        search = string(output.status)
         nodes = output.nodes_explored
-        if is_proved
-            dual_bound = max(dual_bound, output.best_dual_bound)
-        end
+        dual_bound = max(dual_bound, output.best_dual_bound)
         bins = argmin(length, (bins, found))
     end
     check_solution(inst, bins)
     return BinPackingResult(bins, dual_bound, lp, root_time, time() - start, nodes, search)
 end
 
-# Both searches return the output of Vertigo, the items of each bin of its best solution, and
-# whether the status and the bound of the output can be trusted.
+# Both searches return the output of Vertigo and the items of each bin of its best solution.
 
 function search_compact_model(inst, bins, time_limit)
     model, decomposition = jump_decomposition(inst)
@@ -184,11 +168,10 @@ end
 
 function _search(decomposition, variables, pricer, bins, time_limit; pairs = [], options...)
     n = length(variables) - 1 - length(pairs)
-    strategy = CompleteRuns(MostFractionalBranching())
     config = BranchCutPriceConfig(;
         colgen = ColGenConfig(; silent = true, max_cg_iterations = 100_000),
         time_limit, initial_solution = external_solution(variables, n, pairs, bins),
-        branching_strategy = strategy, options...
+        branching_strategy = MostFractionalBranching(), options...
     )
     workspace = BranchCutPriceWorkspace(decomposition, config)
     # After the workspace: building it checks the initial solution against the model of the
@@ -196,7 +179,7 @@ function _search(decomposition, variables, pricer, bins, time_limit; pairs = [],
     set_pricer!(pricer, decomposition, variables)
     output = run_branch_and_price(workspace)
     found = incumbent_bins(decomposition, workspace, output, variables[1:n])
-    return output, found, strategy.is_root_complete[]
+    return output, found
 end
 
 # A solution in the format of `initial_solution`: one dictionary per bin. `variables` holds the
