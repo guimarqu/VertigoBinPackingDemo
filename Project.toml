@@ -7,11 +7,9 @@ MathOptInterface = "b8f27783-ece8-5eb3-8dc8-9495eed66fee"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 Vertigo = "e0077815-f5e2-4e39-962d-fa928ae7c9d1"
 
-[sources]
-Vertigo = {path = "../Vertigo"}
-
 [compat]
 HiGHS = "1.29"
+Vertigo = "0.2"
 julia = "1.11"
 
 [extras]

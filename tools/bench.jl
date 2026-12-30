@@ -21,7 +21,7 @@ const QUICK = [
 const COLUMNS = [
     "instance", "set", "n", "m", "status", "time_s", "root_lp", "root_time_s", "dual_bound",
     "primal_bound", "bks", "bks_optimal", "gap_pct", "gap_to_bks_pct", "nodes", "bfd",
-    "irup", "closed_by", "vertigo_commit", "julia_version", "cpu"
+    "irup", "closed_by", "vertigo_version", "julia_version", "cpu"
 ]
 
 function read_bks()
@@ -82,10 +82,19 @@ function check_against_bks(row)
     end
 end
 
+# The version of Vertigo that runs, with its commit when it is a local checkout.
+function vertigo_version()
+    version, folder = string(pkgversion(Vertigo)), pkgdir(Vertigo)
+    if ispath(joinpath(folder, ".git"))
+        commit = readchomp(`git -C $folder describe --always --dirty --exclude "*"`)
+        return "$version+$commit"
+    end
+    return version
+end
+
 function machine_info()
-    commit = readchomp(`git -C $(joinpath(ROOT, "..", "Vertigo")) rev-parse --short HEAD`)
     cpu = replace(Sys.cpu_info()[1].model, "," => " ")
-    return Dict("vertigo_commit" => commit, "julia_version" => string(VERSION), "cpu" => cpu)
+    return Dict("vertigo_version" => vertigo_version(), "julia_version" => string(VERSION), "cpu" => cpu)
 end
 
 cell(value) = isnothing(value) ? "" : string(value)
