@@ -1,4 +1,5 @@
 using Test
+using Vertigo: OracleQuery, master_infeasible
 include("../run.jl")
 include("../tools/reference.jl")
 include("formulations/patterns.jl")

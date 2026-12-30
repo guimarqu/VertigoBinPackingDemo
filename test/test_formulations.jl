@@ -1,7 +1,7 @@
 # The instances of BPPLIB are not redistributed: run tools/fetch_instances.sh to test on them.
 const FALKENAUER = joinpath(ROOT, "instances", "bpplib", "falkenauer_u", "Falkenauer_u120_00.txt")
 
-@testset "README example" begin
+@testset "example" begin
     lp, ip, _ = reference(EXAMPLE)
     @test lp ≈ 3.5 atol = 1e-9
     @test ip ≈ 4 atol = 1e-9

@@ -1,5 +1,4 @@
 using JuMP
-using Vertigo
 
 """
 One bin packing instance: pack every item into as few bins as possible.
@@ -11,18 +10,14 @@ struct BinPackingInstance
 end
 
 """
-    build_model(inst; nb_bins) -> Model
+    build_model(inst; K) -> Model
 
-The compact model, written for one representative bin that stands for up to
-`nb_bins` identical ones (default: one bin per item, which is always enough).
+The compact model, without a solver. `K` is the set of bins: by default one per item, which is
+always enough. A solver that knows how to treat identical bins can pass its own set.
 """
-function build_model(inst; nb_bins = length(inst.w))
+function build_model(inst; K = eachindex(inst.w))
     (; C, w) = inst
     I = eachindex(w)
-    # K has a single element k, which stands for all the bins: in the master, a sum over
-    # K is a sum over every bin used. JuMP only sees one bin, so `optimize!(model)` does
-    # not solve the problem; the decomposition does.
-    K = identical(:bins, nb_bins)
 
     model = Model()
     @variable(model, x[k in K, i in I], Bin)    # x[k, i] = 1 if item i is in bin k
@@ -34,20 +29,4 @@ function build_model(inst; nb_bins = length(inst.w))
     # Use as few bins as possible.
     @objective(model, Min, sum(y[k] for k in K))
     return model
-end
-
-"""
-    decompose(model) -> DWReformulation
-
-One subproblem, the content of a bin; the master covers the items.
-"""
-function decompose(model)
-    decomposition, _ = @dantzig_wolfe model begin
-        x[k, _] => subproblem(k)
-        # y is the setup variable: a column counts as one bin when its y is 1.
-        y[k] => setup(k)
-        knapsack[k] => subproblem(k)
-        cover[_] => master()
-    end
-    return decomposition
 end

@@ -3,3 +3,7 @@ instances/bpplib/
 results/
 *.log
 .scratch/
+instances/bpplib_solutions/
+benchmark/instances/
+benchmark/solutions/
+!benchmark/reference/Manifest.toml

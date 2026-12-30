@@ -5,12 +5,16 @@ using HiGHS
 using JuMP
 using Vertigo
 import MathOptInterface as MOI
+# Public but no longer exported by recent versions of Vertigo.
+using Vertigo: BranchCutPriceWorkspace, ColGenWorkspace, optimal, run_branch_and_price,
+    run_column_generation
 # Internal names of Vertigo. The branching rule is the default one. For the others, Vertigo has no public way to read the columns of an integer
 # solution of identical subproblems yet (Vertigo.jl#155).
 using Vertigo.Branching: bp_pool, MostFractionalBranching
 using Vertigo.Reformulation: mapped_original_var
 
 include("model.jl")
+include("decomposition.jl")
 include("pricers/knapsack_dp.jl")
 include("branching/pair_model.jl")
 include("pricers/knapsack_pairs.jl")
@@ -74,7 +78,7 @@ The decomposition of `inst` with HiGHS for the master LP and, until a pricer is 
 pricing MIP.
 """
 function jump_decomposition(inst; nb_bins = length(inst.w))
-    model = build_model(inst; nb_bins)
+    model = build_model(inst; K = identical_bins(nb_bins))
     set_highs!(model)
     return model, decompose(model)
 end

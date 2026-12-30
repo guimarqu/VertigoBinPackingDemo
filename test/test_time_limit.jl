@@ -55,7 +55,7 @@ function late_pricer(price, k)
 end
 
 function costly_root(inst, k)
-    model = build_model(inst)
+    model = build_model(inst; K = identical_bins(length(inst.w)))
     @objective(model, Min, BIN_COST * sum(model[:y]))
     set_highs!(model)
     decomposition = decompose(model)
@@ -78,10 +78,10 @@ end
 
 @testset "no false proof when Phase 1 is cut" begin
     costly_root(EXAMPLE, 1), costly_search(EXAMPLE, 1)    # compile before the clock matters
-    # Vertigo alone is wrong: the test reaches the bug. When this fails, #227 is fixed.
     is_wrong(output) = output.status == master_infeasible ||
         (output.status == optimal && output.master_lp_obj < 3.5 * BIN_COST - 1)
-    @test any(k -> is_wrong(solve_root(costly_root(EXAMPLE, k); time_limit = LIMIT)), 1:25)
+    # Vertigo itself is right too, since the fix of Vertigo.jl#227.
+    @test !any(k -> is_wrong(solve_root(costly_root(EXAMPLE, k); time_limit = LIMIT)), 1:25)
     for k in 1:25
         lp, bound = proved_root(costly_root(EXAMPLE, k), LIMIT)
         @test bound <= 3.5 * BIN_COST + 1

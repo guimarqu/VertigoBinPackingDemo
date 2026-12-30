@@ -1,4 +1,4 @@
-@testset "README example, solved" begin
+@testset "example, solved" begin
     result = solve(EXAMPLE)
     @test result.lp ≈ 3.5 atol = 1e-9
     @test lower_bound(result) == 4

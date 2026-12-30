@@ -3,6 +3,9 @@
 using JuMP
 using HiGHS
 using Vertigo
+using Vertigo: DWReformulation, DWReformulationBuilder, PricingSubproblemId, TaggedCI,
+    add_coupling_coefficient!, add_coupling_constraint!, add_sp_variable!, add_subproblem!,
+    build, set_models!
 
 """
     hand_built_decomposition(inst, nb_bins) -> DWReformulation
