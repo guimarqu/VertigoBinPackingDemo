@@ -1,3 +1,5 @@
 Manifest.toml
-instances/
+instances/bpplib/
+results/
 *.log
+.scratch/

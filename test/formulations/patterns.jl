@@ -1,6 +1,7 @@
 # A master written over the columns of pattern families, compiled to Vertigo's
-# DWReformulationBuilder. This is the modelling layer proposed in
-# nablarise/Vertigo.jl#124; it lives here until Vertigo has one.
+# DWReformulationBuilder. This is the modelling layer proposed in Vertigo.jl#124, which
+# Vertigo closed as not planned. It is kept as a consistency check of model.jl, not as a way
+# to write the model.
 #
 #   F = Dict(p => patterns(master, MyPatterns(p)) for p in profiles)
 #   @variable(master, λ[p in profiles, q in F[p]] >= 0, ColumnOf(q))
@@ -314,4 +315,42 @@ function _vertigo_row(model, sense, rhs)
         return @constraint(model, 0 <= rhs)
     end
     return @constraint(model, 0 == rhs)
+end
+
+# ── Bin packing over patterns ────────────────────────────────────────────────
+
+# One kind of bin: its capacity, how many are available, the item weights.
+struct BinProfile
+    capacity::Float64
+    nb_bins::Int
+    weights::Vector{Float64}
+end
+
+@pattern BinFeasiblePatterns(profile::BinProfile, subproblem_model) begin
+    items = eachindex(profile.weights)
+    @variable(subproblem_model, assign_item[i in items], Bin)
+    @constraint(
+        subproblem_model,
+        sum(profile.weights[i] * assign_item[i] for i in items) <= profile.capacity
+    )
+    @objective(subproblem_model, Min, 1.0)
+end
+
+"""
+    pattern_master(profiles, items) -> Model
+
+The master over the patterns of each bin profile: every item is covered, a
+profile is used at most `nb_bins` times, and each bin costs its pattern's
+cost, 1.
+"""
+function pattern_master(profiles, items)
+    master = Model()
+    F = Dict(p => patterns(master, BinFeasiblePatterns(p)) for p in profiles)
+
+    @variable(master, λ[p in profiles, q in F[p]] >= 0, Int, ColumnOf(q))
+    @constraint(master, convexity_ub[p in profiles], sum(λ[p, q] for q in F[p]) <= p.nb_bins)
+    @constraint(master, cover[i in items],
+        sum(q.assign_item[i] * λ[p, q] for p in profiles, q in F[p]) >= 1)
+    @objective(master, Min, sum(q.cost * λ[p, q] for p in profiles, q in F[p]))
+    return master
 end
